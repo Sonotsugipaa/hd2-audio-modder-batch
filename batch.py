@@ -31,8 +31,14 @@ class ParsingContext:
         self.line += 1
 
 
+@dataclass
+class SourceInfo:
+    src_file: str
+    wd: str
+
+
 class CmdLnArguments:
-    io_pairs: list[tuple[str, list[str]]]
+    io_pairs: list[tuple[str, list[SourceInfo]]]
     verbose: bool
 
 
@@ -61,6 +67,7 @@ def parse_command_line_args(args):
     r = CmdLnArguments()
     r.io_pairs = [ ]
     r.verbose = False
+    wd = None
     input_files = [ ]
     output_file = None
     arg = None
@@ -76,15 +83,24 @@ def parse_command_line_args(args):
                 i = j
             else:
                 output_file = ""
+        elif arg == "-w":
+            j = i+1
+            if j < argn:
+                wd = args[j]
+                if len(wd) < 1:
+                    wd = None
+                i = j
+            else:
+                wd = None
         elif arg == "-v":
             r.verbose = True
         elif arg == "--":
             literal_args = True
         else:
-            input_files.append(arg)
+            input_files.append(SourceInfo(arg, wd))
         i += 1
     for arg in args[i:]:
-        input_files.append(arg)
+        input_files.append(SourceInfo(arg, wd))
     if output_file != None:
         r.io_pairs.append((output_file, input_files))
     return r
@@ -155,6 +171,9 @@ class LineBuffer:
         self._line_ctr = 0
         self._eof = False
 
+    def current_line(self) -> int:
+        return self._line_ctr
+
     def _fetch_partial_instr(self) -> str:
         if self._eof:
             return None
@@ -192,8 +211,11 @@ class LineBuffer:
                         r += partial_instr
         return r
 
-    def current_line(self) -> int:
-        return self._line_ctr
+    def fetch_instructions(self):
+        i = self.fetch_instruction()
+        while i != None:
+            yield i
+            i = self.fetch_instruction()
 
 
 def interpret_instr(instr) -> tuple(str, list[str], list[str]):
@@ -317,6 +339,7 @@ def remap_list_indices(src, dst) -> list[int]:
 class ScriptContext:
     mod: core.Mod
     game_data_path: str
+    wd_rel_root_envvar: str
     wd_rel_root: str
     working_dir: str
     sets: dict[str, set(str)]
@@ -328,10 +351,10 @@ class ScriptContext:
 
     def __init__(self, app_state: cfg.Config, mod: core.Mod):
         envvar = "HD2AM_BATCH_REL_ROOT"
-        envvar = os.environ.get(envvar, "")
         self.mod = mod
         self.game_data_path = app_state.game_data_path
-        self.wd_rel_root = os.path.normpath(envvar)
+        self.wd_rel_root_envvar = os.path.normpath(os.environ.get(envvar, ""))
+        self.wd_rel_root = self.wd_rel_root_envvar
         self.working_dir = self.wd_rel_root
         self.sets = { }
         self.cue_replacements_by_cue = { }
@@ -340,7 +363,10 @@ class ScriptContext:
         self.set_cue_gain = { }
         self.set_seq_random = { }
 
-    def soft_reset(self):
+    def soft_reset(self, *, wd_rel_root = None):
+        if wd_rel_root == None:
+            wd_rel_root = self.wd_rel_root_envvar
+        self.wd_rel_root = wd_rel_root
         self.working_dir = self.wd_rel_root
 
     def describe(self):
@@ -352,19 +378,21 @@ class ScriptContext:
             f"set sequences randomness: {self.set_seq_random}",
             f"set cues gain: {self.set_cue_gain}" ]
 
+    def relative_path(self, path):
+        return os.path.join(self.working_dir, path)
+
     def replace_cues(self, cue_list: list[int], file_list: list[str]):
         if len(file_list) < 1: return
         file_idx_remap = remap_list_indices(len(file_list), len(cue_list))
         append_repl_by_file = { }
         for (cue_idx, cue) in enumerate(cue_list):
-            file = os.path.join(self.working_dir, file_list[file_idx_remap[cue_idx]])
+            file = self.relative_path(file_list[file_idx_remap[cue_idx]])
             if file not in append_repl_by_file:
                 append_repl_by_file[file] = { cue }
             else:
                 append_repl_by_file[file].add(cue)
         for (append_file, append_cues) in append_repl_by_file.items():
             for append_cue in append_cues:
-                print(f"Enqueuing cue {append_cue}")
                 if append_cue in self.cue_replacements_by_cue:
                     self.cue_replacements_by_file.pop(self.cue_replacements_by_cue[append_cue], None)
                 self.cue_replacements_by_cue[append_cue] = append_file
@@ -520,19 +548,17 @@ def run_instr(ctx: ScriptContext, instr_words: list[str]):
             raise BadInstrError(None, "unimplemented instruction")
 
 
-def run_script(ctx: ScriptContext, script_filename: str, output_file: str):
-    ctx.soft_reset()
+def run_script(ctx: ScriptContext, script_filename: str, output_file: str, *, wd_rel_root: str | None = None):
+    ctx.soft_reset(wd_rel_root = wd_rel_root)
     with open(script_filename, "rt") as file:
         rdr = LineBuffer(file)
-        instr = rdr.fetch_instruction()
-        while instr != None:
+        for instr in rdr.fetch_instructions():
             try:
                 run_instr(ctx, instr)
             except BadInstrError as e:
                 if e.line_num == None:
                     e.line_num = rdr.current_line()
                 raise
-            instr = rdr.fetch_instruction()
 
 
 def print_cue_replacements(replacements):
@@ -564,7 +590,7 @@ def print_cue_replacements(replacements):
             print_ln(ln)
 
 
-def build_patch(app_state: cfg.Config, output_file: str | None, input_files: list[str], *, verbose = True):
+def build_patch(app_state: cfg.Config, output_file: str | None, sources: list[SourceInfo], *, verbose = True):
     import_error_is_critical = True # may be opt-out from the command line in the future
     mod_handler = core.ModHandler.get_instance(None)
     mod_handler.create_new_mod("default")
@@ -576,9 +602,9 @@ def build_patch(app_state: cfg.Config, output_file: str | None, input_files: lis
             case "":
                 raise ValueError("null output specified")
         ctx = ScriptContext(app_state, mod)
-        for i_file in input_files:
-            print(f"Running batch script '{i_file}'...")
-            run_script(ctx, i_file, output_file)
+        for src in sources:
+            print(f"Running batch script '{src.src_file}'...")
+            run_script(ctx, src.src_file, output_file, wd_rel_root = src.wd)
 
         if verbose:
             print_cue_replacements(ctx.cue_replacements_by_file)
