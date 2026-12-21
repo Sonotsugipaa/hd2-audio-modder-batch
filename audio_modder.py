@@ -1964,6 +1964,8 @@ class MainWindow:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.root.resizable(True, True)
+
+    def run_main_loop(self):
         #async_mainloop(self.root)
         self.root.mainloop()
 
@@ -3729,8 +3731,8 @@ def run_gui():
     except:
         pass
         
-    language = language_lookup("English (US)")
     window = MainWindow(app_state, lookup_store)
+    window.run_main_loop()
     
     SoundHandler.get_instance().kill_sound()
     app_state.save_config()
@@ -3750,7 +3752,7 @@ if __name__ == "__main__":
             print("   # open the application normally")
             print("   {}")
             print("   # run one or more batch jobs")
-            print("   {} -o OUTPUT1 SRC_1 ... SRC_N [-o OUTPUT2 SRC_2 ... SRC_N]")
+            print("   {} -o OUTPUT_1 SRC_1 ... SRC_N [-o OUTPUT_N SRC_2 ... SRC_N]...")
             exit(1)
     else:
         cmdln_args = None
