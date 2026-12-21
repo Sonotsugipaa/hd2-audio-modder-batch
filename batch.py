@@ -208,6 +208,16 @@ def interpret_instr(instr) -> tuple(str, list[str], list[str]):
     """
     VARIADIC = "\x1b"
     def match_word_seq(lh: list[str], *rh_match_lists: tuple(str | list[str])):
+        """
+        Matches the first argument's list against each word or alternative words
+        of each other argument; returns True IIF they match.
+
+        For example:
+        `match_word_seq(["foo", "bar"],            "foo", "bar")          == True`
+        `match_word_seq(["foo", "bar"],            "foo", ["foo", "bar"]) == True`
+        `match_word_seq(["foo", "bar"],            "foo", "foo")          == False`
+        `match_word_seq(["foo", "bar", "foobar"],  "foo", VARIADIC)       == True`
+        """
         lh_len = len(lh)
         rh_len = len(rh_match_lists)
         if rh_match_lists[-1] == VARIADIC:
@@ -286,13 +296,14 @@ def interpret_instr(instr) -> tuple(str, list[str], list[str]):
     return None
 
 
-def remap_list_indices(src, dst):
-    """Returns an list of contiguous integer numbers containing `dst` elements,
+def remap_list_indices(src, dst) -> list[int]:
+    """
+    Returns a list of contiguous integer numbers containing `dst` elements,
     starting from 0 and reaching up to `src`.
 
     If `src` < `dst`, the distribution of the values in the list is as uniform as possible;
     if `src` >= `dst`, the returned list is `range(0, dst)`.
-    
+
     For example:
     - `remap_list_indices(3, 9)` returns `[0, 0, 0, 1, 1, 1, 2, 2, 2]`;
     - `remap_list_indices(3, 3)` returns `[0, 1, 2]`;
@@ -345,9 +356,8 @@ class ScriptContext:
         if len(file_list) < 1: return
         file_idx_remap = remap_list_indices(len(file_list), len(cue_list))
         append_repl_by_file = { }
-        for i in range(0, len(cue_list)):
-            file = os.path.join(self.working_dir, file_list[file_idx_remap[i]])
-            cue = cue_list[i]
+        for (cue_idx, cue) in enumerate(cue_list):
+            file = os.path.join(self.working_dir, file_list[file_idx_remap[cue_idx]])
             if file not in append_repl_by_file:
                 append_repl_by_file[file] = { cue }
             else:
@@ -507,7 +517,7 @@ def run_instr(ctx: ScriptContext, instr_words: list[str]):
         case "set sequence not random":
             ctx.set_seq_random[int(instr[1][0])] = False
         case _:
-            raise Exception("unknown instruction...?")
+            raise BadInstrError(None, "unimplemented instruction")
 
 
 def run_script(ctx: ScriptContext, script_filename: str, output_file: str):
