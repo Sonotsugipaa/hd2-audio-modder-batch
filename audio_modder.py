@@ -3737,7 +3737,7 @@ def run_gui():
 
 
 def run_batch(app_state, args):
-    batch.run(app_state, *args)
+    batch.run(app_state, args)
 
 
 if __name__ == "__main__":

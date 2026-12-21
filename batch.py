@@ -1,9 +1,7 @@
-import sys
 import os
 import struct
 from dataclasses import dataclass
 from io import StringIO
-import re
 import copy
 
 import env
@@ -33,6 +31,11 @@ class ParsingContext:
         self.line += 1
 
 
+class CmdLnArguments:
+    io_pairs: list[tuple[str, list[str]]]
+    verbose: bool
+
+
 class ParseError(Exception):
     context: ParsingContext
 
@@ -55,38 +58,39 @@ def parse_command_line_args(args):
     literal_args = False
     argn = len(args)
     i = 0
-    io_pairs = [ ]
+    r = CmdLnArguments()
+    r.io_pairs = [ ]
+    r.verbose = False
     input_files = [ ]
     output_file = None
     arg = None
-    while True:
+    while (i < argn) and not literal_args:
         arg = args[i]
-        if arg.startswith("-o"):
+        if arg == "-o":
             j = i+1
             if output_file != None:
-                io_pairs.append((output_file, input_files))
+                r.io_pairs.append((output_file, input_files))
                 input_files = [ ]
             if j < argn:
                 output_file = args[j]
                 i = j
             else:
                 output_file = ""
+        elif arg == "-v":
+            r.verbose = True
         elif arg == "--":
             literal_args = True
-            break
         else:
             input_files.append(arg)
         i += 1
-        if i >= argn:
-            break
     for arg in args[i:]:
         input_files.append(arg)
     if output_file != None:
-        io_pairs.append((output_file, input_files))
-    return (io_pairs,)
+        r.io_pairs.append((output_file, input_files))
+    return r
 
 
-def parse_instr(line_ctr: int, line: str) -> line[str]:
+def parse_instr(line_ctr: int, line: str) -> list[str]:
     line_len = len(line)
     words = []
     word_buffer = StringIO()
@@ -109,7 +113,7 @@ def parse_instr(line_ctr: int, line: str) -> line[str]:
                 word_buffer.write(chr)
                 escape = False
             else:
-                raise ParseError(ParsingContext(line_ctr, i), "trying to escape non-special character '{}'".format())
+                raise ParseError(ParsingContext(line_ctr, i), f"trying to escape non-special character '{chr}'")
         else:
             if chr_begins_quote:
                 quote = chr
@@ -313,34 +317,34 @@ class ScriptContext:
 
     def __init__(self, app_state: cfg.Config, mod: core.Mod):
         envvar = "HD2AM_BATCH_REL_ROOT"
-        envvar = os.environ[envvar] if (envvar in os.environ) else ""
+        envvar = os.environ.get(envvar, "")
         self.mod = mod
         self.game_data_path = app_state.game_data_path
         self.wd_rel_root = os.path.normpath(envvar)
         self.working_dir = self.wd_rel_root
-        self.sets = dict()
-        self.cue_replacements_by_cue = dict()
-        self.cue_replacements_by_file = dict()
-        self.set_seq_gain = dict()
-        self.set_cue_gain = dict()
-        self.set_seq_random = dict()
+        self.sets = { }
+        self.cue_replacements_by_cue = { }
+        self.cue_replacements_by_file = { }
+        self.set_seq_gain = { }
+        self.set_cue_gain = { }
+        self.set_seq_random = { }
 
     def soft_reset(self):
         self.working_dir = self.wd_rel_root
 
     def describe(self):
         return [
-            "archives: {}".format(self.archives),
-            "sets: {}".format(self.sets),
-            "replacements: {}".format(self.cue_replacements_by_file),
-            "set sequences gain: {}".format(self.set_seq_gain),
-            "set sequences randomness: {}".format(self.set_seq_random),
-            "set cues gain: {}".format(self.set_cue_gain) ]
+            f"archives: {self.archives}",
+            f"sets: {self.sets}",
+            f"replacements: {self.cue_replacements_by_file}",
+            f"set sequences gain: {self.set_seq_gain}",
+            f"set sequences randomness: {self.set_seq_random}",
+            f"set cues gain: {self.set_cue_gain}" ]
 
     def replace_cues(self, cue_list: list[int], file_list: list[str]):
         if len(file_list) < 1: return
         file_idx_remap = remap_list_indices(len(file_list), len(cue_list))
-        append_repl_by_file = dict()
+        append_repl_by_file = { }
         for i in range(0, len(cue_list)):
             file = os.path.join(self.working_dir, file_list[file_idx_remap[i]])
             cue = cue_list[i]
@@ -348,8 +352,9 @@ class ScriptContext:
                 append_repl_by_file[file] = { cue }
             else:
                 append_repl_by_file[file].add(cue)
-        for append_file in append_repl_by_file:
-            for append_cue in append_repl_by_file[append_file]:
+        for (append_file, append_cues) in append_repl_by_file.items():
+            for append_cue in append_cues:
+                print(f"Enqueuing cue {append_cue}")
                 if append_cue in self.cue_replacements_by_cue:
                     self.cue_replacements_by_file.pop(self.cue_replacements_by_cue[append_cue], None)
                 self.cue_replacements_by_cue[append_cue] = append_file
@@ -364,11 +369,11 @@ class ScriptContext:
         for sound_id in sound_ids:
             hent = self.mod.get_hierarchy_entry(sound_id)
             if not isinstance(hent, (wwise_hierarchy_154.Sound, wwise_hierarchy_140.Sound)):
-                raise ValueError("hierarchy entry {} is not a Sound".format(sound_id))
+                raise TypeError(f"hierarchy entry {sound_id} is not a Sound")
             srcs = hent.sources
             for src in srcs:
                 if not isinstance(src, (wwise_hierarchy_154.BankSourceStruct, wwise_hierarchy_140.BankSourceStruct)):
-                    raise ValueError("hierarchy entry {} is not a BankSourceStruct".format(src.hierarchy_id))
+                    raise TypeError(f"hierarchy entry {src.hierarchy_id} is not a BankSourceStruct")
                 cue_list.append(src.source_id)
         self.replace_cues(cue_list, file_list)
 
@@ -378,12 +383,10 @@ def get_cue_gain(mod, cue_id, *, assume_zero = False):
     parent_base_params = [ ]
     for parent in [p for p in audio.parents if isinstance(p, (wwise_hierarchy_154.Sound, wwise_hierarchy_140.Sound, wwise_hierarchy_140.MusicTrack, wwise_hierarchy_154.MusicTrack))]:
         parent_base_params.append(copy.deepcopy(parent.baseParam))
-    gain_found = False
     gain_val = 0.0 if assume_zero else None
     for i, parent_base_param in enumerate(parent_base_params):
         props = parent_base_param.propBundle
         if 0x05 in props.pIDs:  # makeup gain is ID 5
-            gain_found = True
             gain_val = float(struct.unpack("<f", props.pValues[props.pIDs.index(0x05)])[0])
             break
     return gain_val
@@ -435,7 +438,7 @@ def set_seq_random(mod, seq_id, value):
 def run_instr(ctx: ScriptContext, instr_words: list[str]):
     def expand_set(ctx, name):
         if name not in ctx.sets:
-            raise KeyError("set '{}' does not exist".format(name))
+            raise KeyError(f"set '{name}' does not exist")
         return ctx.sets[name]
     if len(instr_words) < 1:
         raise ValueError("empty instruction")
@@ -443,7 +446,7 @@ def run_instr(ctx: ScriptContext, instr_words: list[str]):
     if instr == None:
         match len(instr_words):
             case 0: raise(BadInstrError(None, "empty instruction"))
-            case 1: raise(BadInstrError(None, "bad instruction: {}"          .format(instr_words[1])))
+            case 1: raise(BadInstrError(None, f"bad instruction: {instr_words[1]}"))
             case 2: raise(BadInstrError(None, "bad instruction: {} {}"       .format(*instr_words[:2])))
             case 3: raise(BadInstrError(None, "bad instruction: {} {} {}"    .format(*instr_words[:3])))
             case _: raise(BadInstrError(None, "bad instruction: {} {} {} ...".format(*instr_words[:3])))
@@ -453,13 +456,13 @@ def run_instr(ctx: ScriptContext, instr_words: list[str]):
         case "wd home":
             envvar = "USERPROFILE" if (env.SYSTEM == "Windows") else "HOME"
             if envvar not in os.environ:
-                raise RuntimeError("environment variable '{}' not set".format(envvar))
+                raise RuntimeError(f"environment variable '{envvar}' not set")
             ctx.working_dir = os.path.normpath(os.path.join(os.environ[envvar], instr[1][0]))
         case "use archive":
             for archive_id in instr[2]:
                 archive_file = os.path.join(ctx.game_data_path, archive_id)
                 if not ctx.mod.load_archive_file(archive_file):
-                    print("Couldn't find archive '{}'".format(archive_id))
+                    print(f"Couldn't find archive '{archive_id}'")
         case "new set":
             ctx.sets[instr[1][0]] = set()
         case "assign to":
@@ -518,15 +521,15 @@ def run_script(ctx: ScriptContext, script_filename: str, output_file: str):
             except BadInstrError as e:
                 if e.line_num == None:
                     e.line_num = rdr.current_line()
-                raise e
+                raise
             instr = rdr.fetch_instruction()
 
 
 def print_cue_replacements(replacements):
     def print_ln(ln):
-        print("    {}".format(ln[0]), end='')
+        print(f"    {ln[0]}", end='')
         for cue in ln[1:]:
-            print(" {}".format(cue), end='')
+            print(f" {cue}", end='')
         print()
     print("Replacing the following cues...")
     for repl_file in replacements:
@@ -539,7 +542,7 @@ def print_cue_replacements(replacements):
             repl_cue_len = len(repl_cue)
             if ln_len + repl_cue_len > MAX_DISPLAY_LINE_LENGTH:
                 if len(ln) == 0:
-                    print("    {}".format(repl_cue))
+                    print(f"    {repl_cue}")
                 else:
                     print_ln(ln)
                     ln = [ repl_cue ]
@@ -551,9 +554,8 @@ def print_cue_replacements(replacements):
             print_ln(ln)
 
 
-def build_patch(app_state: cfg.Config, output_file: str | None, input_files: list[str]):
+def build_patch(app_state: cfg.Config, output_file: str | None, input_files: list[str], *, verbose = True):
     import_error_is_critical = True # may be opt-out from the command line in the future
-    verbose = False # ditto
     mod_handler = core.ModHandler.get_instance(None)
     mod_handler.create_new_mod("default")
     mod = mod_handler.get_active_mod()
@@ -565,7 +567,7 @@ def build_patch(app_state: cfg.Config, output_file: str | None, input_files: lis
                 raise ValueError("null output specified")
         ctx = ScriptContext(app_state, mod)
         for i_file in input_files:
-            print("Running batch script '{}'...".format(i_file))
+            print(f"Running batch script '{i_file}'...")
             run_script(ctx, i_file, output_file)
 
         if verbose:
@@ -581,7 +583,7 @@ def build_patch(app_state: cfg.Config, output_file: str | None, input_files: lis
                 try:
                     mod.import_files(single_repl)
                 except OSError as e:
-                    print("Skipping replacement from '{}':  {}".format(repl_file, e))
+                    print(f"Skipping replacement from '{repl_file}':  {e}")
 
         for cue in ctx.set_cue_gain:
             (value, is_relative) = ctx.set_cue_gain[cue]
@@ -602,6 +604,9 @@ def build_patch(app_state: cfg.Config, output_file: str | None, input_files: lis
 
 
 
-def run(app_state: cfg.Config, io_pairs: list[tuple(str, list[str])]):
-    for pair in io_pairs:
-        build_patch(app_state, *pair)
+def run(app_state: cfg.Config, cmdln_args: CmdLnArguments):
+    for pair in cmdln_args.io_pairs:
+        build_patch(app_state, *pair, verbose = cmdln_args.verbose)
+
+if __name__ == "__main__":
+    print(parse_command_line_args(["this", "-o", "o1", "i1", "-o", "o2", "i1", "--", "-o", "i2"]))
