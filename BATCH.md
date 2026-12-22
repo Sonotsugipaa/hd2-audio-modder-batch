@@ -119,6 +119,42 @@ add gain -3 db to  cues in   gunship_engine
 add gain 99 db to  sequence  716573335
 ```
 
+---
+
+#### A note on replacing multiple cues with one instruction
+
+When using instructions such as `replace cues in X with Y...`, if there are many cues to
+replace but not enough replacements, audio_modder will automatically reuse some replacements
+for multiple cues.
+
+Consider the following script:
+
+```
+use archive 1
+assign to SET1  101 102 103 104 105  # 5 cues
+assign to SET3  201 202 203 204 205  # also 5 cues
+replace cues in SET1 with
+... 1.wem 2.wem 3.wem 4.wem 5.wem
+... 6.wem 7.wem 8.wem 9.wem A.wem
+replace cues in SET3 with
+... A.wem BB.wem CCC.wem
+```
+
+SET1 has its cues replaced with `1.wem`, `2.wem`, `3.wem`, `4.wem`, `5.wem`;
+the remaining files are ignored.
+
+There are not enough files to use as *unique* replacements for each cue in SET2;  
+instead of only replacing the first 3 cues:
+- cue 201 <- `A.wem`
+- cue 202 <- `A.wem`
+- cue 203 <- `BB.wem`
+- cue 204 <- `BB.wem`
+- cue 205 <- `CCC.wem`
+
+The actual distribution of replacements may vary, but every replacement will roughly
+be assigned to the same number of cues - this is especially true for small sets of cues
+and large lists of replacements.
+
 ## Running a batch script
 
 ### Cheatsheet
@@ -181,7 +217,7 @@ It's also possible to set the working directory *for different scripts* individu
 by using `-w DIR` options: each `-w DIR` will make every remaining script use `DIR` as their
 working directory, and every subsequent `-w DIR` will override the previous one.  
 `-w DIR` options supersede the `HD2AM_BATCH_REL_ROOT` environment variable, and `-w ""`
-(specifying a zero-length path) will restore the working directory, as if no `-w DIR` has been specified beforehand.
+(specifying a zero-length path) will restore the working directory, as if no `-w DIR` had been specified beforehand.
 
 For example, consider the following command (written on multiple lines for readability):
 ```
