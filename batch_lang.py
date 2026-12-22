@@ -9,25 +9,14 @@ QUOTE_CHARS = { "'", "\"", "`" }
 SPECIAL_CHARS = set.update(WHITESPACE_CHARS, QUOTE_CHARS, { "\\" })
 
 
-@dataclass
-class ParsingContext:
-    line: int = 0
-    column: int = 0
-
-    def move_forward(self, n=1):
-        self.column += n
-
-    def new_line(self, lines=1):
-        self.column = 0
-        self.line += 1
-
-
 class ParseError(Exception):
-    context: ParsingContext
+    line: int
+    column: int
 
-    def __init__(self, ctx, msg):
+    def __init__(self, line, column, msg):
         super().__init__(msg)
-        self.context = ctx
+        self.line = line
+        self.column = column
 
 
 @dataclass
@@ -118,7 +107,7 @@ def parse_instr(line_ctr: int, line: str) -> list[str]:
                 word_buffer.write(chr)
                 escape = False
             else:
-                raise ParseError(ParsingContext(line_ctr, i), f"trying to escape non-special character '{chr}'")
+                raise ParseError(line_ctr, i, f"trying to escape non-special character '{chr}'")
         else:
             if chr_begins_quote:
                 quote = chr
